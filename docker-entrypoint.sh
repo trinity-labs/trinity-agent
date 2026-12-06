@@ -58,4 +58,9 @@ for UNYPORT_WATCH in \
 done
 
 
+MINI_SOCIETY_WATCH=/home/coder/TRINITY-DOCKER/var/docker/watchers/mini-society/watch-mini-society.sh
+if [ -x "$MINI_SOCIETY_WATCH" ]; then
+  "$MINI_SOCIETY_WATCH" start || echo "MINI Society watcher failed to start" >&2
+fi
+
 exec "$@"
