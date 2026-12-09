@@ -133,6 +133,16 @@ services:
         bind:
           create_host_path: false
       - type: bind
+        source: ${CODEX_DATA_DIR:-./data/codex}/sessions
+        target: /root/.codex/sessions
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CODEX_DATA_DIR:-./data/codex}/archived_sessions
+        target: /root/.codex/archived_sessions
+        bind:
+          create_host_path: false
+      - type: bind
         source: ${AGENT_DATA_DIR:-./data/agent}
         target: /root/.trinity-agent
         bind:
