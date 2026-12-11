@@ -49,7 +49,7 @@ services:
       TRINITY_GO_AUTO_UPDATE: "${TRINITY_GO_AUTO_UPDATE:-true}"
       TRINITY_EXTENSIONS_AUTO_UPDATE: "${TRINITY_EXTENSIONS_AUTO_UPDATE:-false}"
       # Rebuild Adminer automatically when the upstream base image changes.
-      TRINITY_ADMINER_AUTO_UPDATE: "${TRINITY_ADMINER_AUTO_UPDATE:-true}"
+      TRINITY_ADMINER_AUTO_UPDATE: "false" # Adminer updates run on ALPINE-APP
       # Each API keeps its own endpoint, model catalogue, token limits and allowance.
       TRINITY_OVHCLOUD_BASE_URL: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1"
       TRINITY_DEEPSEEK_BASE_URL: "${TRINITY_DEEPSEEK_BASE_URL:-https://api.deepseek.com}"

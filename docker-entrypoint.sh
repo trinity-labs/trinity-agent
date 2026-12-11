@@ -36,6 +36,9 @@ fi
 # Apply the public extension name before code-server scans its manifests.
 node /home/coder/TRINITY-DOCKER/var/docker/docker_ide/branding/trinity-branding.cjs
 
+# Adminer moved to ALPINE-APP and owns its update schedule there.
+export TRINITY_ADMINER_AUTO_UPDATE=false
+
 # One updater per container; installs on disk without interrupting the editor.
 python3 /home/coder/TRINITY-DOCKER/var/docker/docker_ide/scripts/auto-update.py --watch &
 
