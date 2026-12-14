@@ -66,4 +66,14 @@ if [ -x "$MINI_SOCIETY_WATCH" ]; then
   "$MINI_SOCIETY_WATCH" start || echo "MINI Society watcher failed to start" >&2
 fi
 
+OSCROWN_WATCH=/home/coder/TRINITY-DOCKER/var/docker/watchers/oscrown/watch-oscrown.sh
+if [ -x "$OSCROWN_WATCH" ]; then
+  "$OSCROWN_WATCH" start || echo "OSCrown watcher failed to start" >&2
+fi
+
+OSCROWN_SECURITY_WATCH=/home/coder/TRINITY-DOCKER/var/docker/watchers/oscrown/watch-security.sh
+if [ -x "$OSCROWN_SECURITY_WATCH" ]; then
+  "$OSCROWN_SECURITY_WATCH" start || echo "OSCrown security watcher failed to start" >&2
+fi
+
 exec "$@"
