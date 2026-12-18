@@ -177,3 +177,26 @@
 !/scripts/test-pydantic-runtime.py
 !/scripts/test-available-balance.py
 !/scripts/test-precision.py
+
+# OSC private creative interface sources; no credentials, data or screenshots.
+!/design/
+!/design/public/
+!/design/public/index.html
+!/design/public/style.css
+!/design/public/app.js
+!/design/Dockerfile
+!/design/compose.json
+!/design/README.md
+!/design/test_studio.py
+!/design/check-browser.cjs
+!/design/public/favicon.svg
+!/design/public/login.html
+!/design/public/login.css
+!/design/public/login.js
+!/design/test_identity.py
+
+!design/public/login-hero.png
+
+!design/test_workspaces.py
+
+!design/public/logo-white.svg

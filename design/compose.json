@@ -1,0 +1,57 @@
+{
+  "name": "osc-design",
+  "services": {
+    "studio": {
+      "image": "osc-design:20261217",
+      "container_name": "osc-design",
+      "user": "10001:10001",
+      "ports": [
+        "192.168.4.3:8896:8080"
+      ],
+      "volumes": [
+        "/var/lib/trinity/osc-design:/data",
+        "/etc/trinity/osc-design:/run/design:ro",
+        {
+          "type": "bind",
+          "source": "/mnt/osc-design-users",
+          "target": "/users",
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "read_only": true,
+      "tmpfs": [
+        "/tmp:size=32m,nosuid,nodev,noexec"
+      ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "pids_limit": 64,
+      "mem_limit": "512m",
+      "cpus": 1,
+      "restart": "unless-stopped",
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz',timeout=3)"
+        ],
+        "interval": "15s",
+        "timeout": "5s",
+        "retries": 3
+      },
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "5m",
+          "max-file": "2"
+        }
+      }
+    }
+  }
+}
