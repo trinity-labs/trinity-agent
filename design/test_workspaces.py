@@ -25,6 +25,37 @@ class WorkspaceTests(unittest.TestCase):
         self.alice = self.workspaces.for_user('a' * 32)
         self.bob = self.workspaces.for_user('b' * 32)
 
+    def test_folders_are_private_and_deletion_keeps_conversations(self):
+        cid = 'c' * 32
+        self.alice.save_exchange(cid, 'creation', {'text': 'question'}, {'text': 'answer'})
+        folder = self.alice.organize({'action': 'create', 'name': 'Croquis'})['folder']
+        self.assertEqual(self.bob.folders(), [])
+        with self.assertRaises(ds.Failure):
+            self.bob.organize({'action': 'rename', 'folder_id': folder['id'], 'name': 'vol'})
+        with self.assertRaises(ds.Failure):
+            self.bob.organize({'action': 'move', 'conversation_id': cid, 'folder_id': None})
+        self.alice.organize({'action': 'move', 'conversation_id': cid, 'folder_id': folder['id']})
+        self.assertEqual(self.alice.conversations()[0]['folder_id'], folder['id'])
+        fresh = ds.CloudStudio(self.app, self.workspaces, 'a' * 32)
+        self.assertEqual(fresh.folders()[0]['name'], 'Croquis')
+        self.alice.organize({'action': 'rename', 'folder_id': folder['id'], 'name': 'Dessins'})
+        self.alice.organize({'action': 'delete', 'folder_id': folder['id']})
+        self.assertIsNone(self.alice.conversations()[0]['folder_id'])
+        self.assertEqual(len(self.alice.conversation(cid)['messages']), 2)
+
+    def test_complexity_guides_provider_and_is_saved_without_changing_free_cap(self):
+        with patch.object(ds, 'api_request', return_value={'choices': [{'message': {'content': 'answer'}}]}) as request:
+            result = self.alice.chat({'message': 'Design', 'complexity': 'complex'})
+            payload = request.call_args.args[2]
+            self.assertIn(ds.COMPLEXITY['complex'], payload['messages'][0]['content'])
+            self.assertEqual(payload['provider']['max_price'], {'prompt': 0, 'completion': 0})
+            self.assertEqual(payload['max_tokens'], 1500)
+        self.assertEqual(self.alice.conversation(result['conversation_id'])['messages'][-1]['complexity'], 'complex')
+        with patch.object(ds, 'api_request') as request:
+            with self.assertRaises(ds.Failure):
+                self.alice.chat({'message': 'Design', 'complexity': 'unlimited'})
+            request.assert_not_called()
+
     def test_histories_images_and_reference_ids_are_private(self):
         from PIL import Image
         out = io.BytesIO(); Image.new('RGB', (3, 3)).save(out, format='PNG')
@@ -94,6 +125,12 @@ class WorkspaceTests(unittest.TestCase):
                        'Origin':'https://design.oscrown.fr', 'Content-Type':'application/json', 'X-Requested-With':'OSC-Design'}
             c.request('GET' if body is None else 'POST', path, json.dumps(body) if body else None, headers)
             r=c.getresponse(); result=(r.status,json.loads(r.read())); c.close(); return result
+        code, result = request('/api/folders', 'a', {'action': 'create', 'name': 'Alice'})
+        self.assertEqual(code, 200)
+        folder_id = result['folder']['id']
+        self.assertEqual(request('/api/folders', 'b')[1], [])
+        self.assertEqual(request('/api/folders', 'b', {'action': 'delete', 'folder_id': folder_id})[0], 404)
+        self.assertEqual(request('/api/folders', 'a', {'action': 'move', 'conversation_id': cid, 'folder_id': folder_id})[0], 200)
         self.assertEqual(request('/api/conversations/'+cid,'b')[0],404)
         self.assertEqual(request('/api/conversations?user_id='+'a'*32,'b')[1],[])
         with patch.object(ds, 'api_request', return_value={'choices':[{'message':{'content':'bob answer'}}]}):

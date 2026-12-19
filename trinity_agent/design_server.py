@@ -32,6 +32,11 @@ SYSTEM = ('Tu es TRINITY Agent dans l’atelier privé Oxford Stolen Crown. '
           'Tu ne disposes ni de commandes système ni d’outils administratifs. '
           'Ne prétends jamais avoir généré une image quand tu fournis seulement du texte. '
           'Distingue concept artistique et plan technique validé.')
+COMPLEXITY = {
+    'simple': 'Privilégie une proposition simple, essentielle et concise, avec peu de détails.',
+    'standard': 'Développe une proposition équilibrée avec les détails utiles et des choix expliqués.',
+    'complex': 'Approfondis la proposition : contraintes, alternatives, composition et détails précis sans inventer de validation technique.',
+}
 ID = re.compile(r'^[a-f0-9]{32}$')
 MAX_BODY = 12 * 1024 * 1024
 
@@ -297,6 +302,9 @@ class Studio:
         text, mode = body.get('message'), body.get('mode', 'chat')
         if not isinstance(text, str) or not text.strip() or len(text.encode()) > 8000 or mode not in ('chat', 'image'):
             raise Failure('Écris une demande de moins de 8 000 octets')
+        complexity = body.get('complexity', 'standard')
+        if not isinstance(complexity, str) or complexity not in COMPLEXITY:
+            raise Failure('Complexité non autorisée')
         reference = body.get('reference_id')
         if reference:
             self.image(reference)
@@ -310,7 +318,7 @@ class Studio:
                     raise Failure('Limite de 200 conversations atteinte — export nécessaire', 507)
             if len(history) >= 200:
                 raise Failure('Cette conversation est pleine — ouvre une nouvelle conversation')
-            messages = [{'role': 'system', 'content': SYSTEM}]
+            messages = [{'role': 'system', 'content': SYSTEM + '\n' + COMPLEXITY[complexity]}]
             # Bound all context, including input images, independently from browser values.
             remaining = 12000
             recent = []
@@ -333,7 +341,7 @@ class Studio:
                 if size not in ('1024x1024', '1536x1024', '1024x1536') or quality not in ('low', 'medium', 'high'):
                     raise Failure('Format ou qualité non autorisé')
                 brief = '\n'.join(x['content'] for x in recent[-4:])[-8000:]
-                result = self.openai('image', {'model': IMAGE_MODEL, 'prompt': brief + '\nDemande actuelle : ' + text,
+                result = self.openai('image', {'model': IMAGE_MODEL, 'prompt': COMPLEXITY[complexity] + '\n' + brief + '\nDemande actuelle : ' + text,
                     'size': size, 'quality': quality, 'n': 1, 'output_format': 'png'}, reference)
                 try:
                     raw = base64.b64decode(result['data'][0]['b64_json'], validate=True)
@@ -359,7 +367,7 @@ class Studio:
             if not cid:
                 cid = secrets.token_hex(16)
             user = {'role': 'user', 'text': text, 'images': [{'id': reference, 'url': '/api/images/' + reference}] if reference else [], 'created_at': utc()}
-            assistant = {'role': 'assistant', 'text': answer[:24000], 'images': images, 'provider': provider, 'model': model, 'created_at': utc()}
+            assistant = {'role': 'assistant', 'text': answer[:24000], 'images': images, 'provider': provider, 'model': model, 'complexity': complexity, 'created_at': utc()}
             self.save_exchange(cid, text[:80], user, assistant)
             return {'conversation_id': cid, 'message': assistant}
         finally:
@@ -425,12 +433,67 @@ class CloudStudio(Studio):
             if temporary.exists():
                 temporary.unlink()
 
+    def organization(self):
+        self.workspaces.check()
+        try:
+            return json.loads((self.root / 'folders.json').read_text())
+        except FileNotFoundError:
+            return {'folders': [], 'memberships': {}}
+
+    def folders(self):
+        with self.workspaces.lock:
+            return self.organization()['folders']
+
+    def organize(self, body):
+        with self.workspaces.lock:
+            data = self.organization()
+            action, fid = body.get('action'), body.get('folder_id')
+            if action == 'create':
+                fid = None
+            folder = next((f for f in data['folders'] if f['id'] == fid), None)
+            if action in ('create', 'rename'):
+                name = body.get('name')
+                if not isinstance(name, str) or not name.strip() or len(name.strip()) > 80:
+                    raise Failure('Nom de dossier attendu — 80 caractères maximum')
+                name = name.strip()
+                if any(f['name'].casefold() == name.casefold() and f['id'] != fid for f in data['folders']):
+                    raise Failure('Un dossier porte déjà ce nom', 409)
+                if action == 'create':
+                    if len(data['folders']) >= 100:
+                        raise Failure('Limite de 100 dossiers atteinte')
+                    folder = {'id': secrets.token_hex(16), 'name': name}
+                    data['folders'].append(folder)
+                elif folder:
+                    folder['name'] = name
+                else:
+                    raise Failure('Dossier inconnu', 404)
+            elif action == 'delete':
+                if not folder:
+                    raise Failure('Dossier inconnu', 404)
+                data['folders'].remove(folder)
+                data['memberships'] = {cid: value for cid, value in data['memberships'].items() if value != fid}
+            elif action == 'move':
+                cid = body.get('conversation_id')
+                self.conversation(cid)
+                if fid is not None and not folder:
+                    raise Failure('Dossier inconnu', 404)
+                if folder:
+                    data['memberships'][cid] = fid
+                else:
+                    data['memberships'].pop(cid, None)
+            else:
+                raise Failure('Action de dossier inconnue')
+            self.atomic_write(self.root / 'folders.json', json.dumps(data, ensure_ascii=False).encode())
+            return {'ok': True, 'folder': folder}
+
     def conversations(self):
         self.workspaces.check()
+        with self.workspaces.lock:
+            memberships = self.organization()['memberships']
         entries = []
         for path in (self.root / 'conversations').glob('*.json'):
             item = json.loads(path.read_text())
-            entries.append({key: item[key] for key in ('id', 'title', 'updated_at')})
+            entries.append({**{key: item[key] for key in ('id', 'title', 'updated_at')}, 'folder_id': memberships.get(item['id'])})
         return sorted(entries, key=lambda x: x['updated_at'], reverse=True)[:200]
 
     def conversation(self, cid):
@@ -548,6 +611,8 @@ class Handler(BaseHTTPRequestHandler):
                                            'reason': 'Ce compte OSC n’a pas accès à cet atelier' if user else ''})
                 if not allowed:
                     raise Failure('Connexion OSC autorisée requise', 401 if not user else 403)
+                if path == '/api/folders':
+                    return self.send(200, app.folders())
                 if path == '/api/conversations':
                     return self.send(200, app.conversations())
                 if path.startswith('/api/conversations/'):
@@ -599,6 +664,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not allowed:
                     raise Failure('Connexion OSC autorisée requise', 401 if not user else 403)
                 app = self.server.workspaces.for_user(user['id'])
+                if path == '/api/folders':
+                    return self.send(200, app.organize(body))
                 if path == '/api/chat':
                     return self.send(200, app.chat(body))
                 if path == '/api/upload':

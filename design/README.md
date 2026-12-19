@@ -254,3 +254,20 @@ mot de passe puis envoi serveur) et `/api/auth/verify` (code seul et choix de
 mémorisation). Si le relais mail échoue, reconnectez-vous avec le nouveau mot
 de passe déjà enregistré. Les 35 tests serveur passent, ainsi que le parcours
 mobile simulé sans envoi réel : écrans distincts, bouton œil, placeholders à 0.66.
+
+### Dossiers et complexité
+
+La barre latérale permet de créer, ouvrir, renommer et supprimer des dossiers.
+Le sélecteur « Dossier » classe la conversation ouverte ou choisit le dossier de
+la prochaine création. Supprimer un dossier conserve ses conversations dans
+« Sans dossier ». Le classement est enregistré dans `folders.json` sous
+`/users/<identifiant>/osc-design/`, avec remplacement atomique du fichier ;
+les conversations et images existantes ne sont pas déplacées ni effacées.
+Les routes `/api/folders` utilisent uniquement le compte de la session OSC.
+
+Le sélecteur « Complexité » propose Simple, Standard et Approfondie. Le serveur
+valide ce choix et ajoute une consigne de détail au texte ou au brief de l’image.
+Le niveau est conservé dans la réponse et restauré à la réouverture de la
+conversation. Il ne change ni le modèle, ni le plafond de sortie de texte,
+ni la qualité d’image sélectionnée, ni les réservations de crédit. Ce réglage
+ne constitue pas un paramètre natif d’effort de raisonnement du fournisseur.

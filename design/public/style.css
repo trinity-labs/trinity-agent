@@ -13,3 +13,5 @@
 .composer-area{flex-shrink:0}
 
 .suggestions .category-icon{flex-shrink:0;color:var(--orange)}
+
+.folder-heading{display:flex;align-items:center;justify-content:space-between}.folder-heading .quiet{margin:0;padding:8px}.folder-group{margin:8px 0}.folder-group summary{display:flex;align-items:center;gap:8px;cursor:pointer;padding:10px 0;font-size:13px}.folder-group summary svg{width:18px;height:18px;flex-shrink:0}.folder-group summary span{flex:1;overflow-wrap:anywhere}.folder-group summary small{color:var(--muted)}.folder-group[open] summary{color:var(--orange)}.folder-actions{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}.folder-actions button{font-size:10px;padding:5px 7px}.folder-group .conversation{padding-left:16px}.composer-options{flex-wrap:wrap}.select-label select{max-width:180px}

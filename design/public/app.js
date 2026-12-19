@@ -1,6 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const state = {status: null, conversation: null, reference: null, busy: false, timer: null};
+const state = {status: null, conversation: null, reference: null, busy: false, timer: null, folders: [], items: []};
 async function api(path, body) {
   const options = {credentials: 'same-origin', headers: {'Accept': 'application/json'}};
   if (body !== undefined) {options.method = 'POST'; options.headers['Content-Type'] = 'application/json'; options.headers['X-Requested-With'] = 'OSC-Design'; options.body = JSON.stringify(body);}
@@ -17,7 +17,7 @@ function controls() {
   const image = $('mode').value === 'image';
   $('send').disabled = state.busy || !enabled || (image && !imageAllowed());
   $('send').firstChild.textContent = image ? 'Créer ' : 'Envoyer ';
-  for (const id of ['mode', 'size', 'quality', 'upload', 'prompt', 'new-chat', 'remove-reference', 'logout']) $(id).disabled = state.busy;
+  for (const id of ['folder', 'complexity', 'new-folder', 'mode', 'size', 'quality', 'upload', 'prompt', 'new-chat', 'remove-reference', 'logout']) $(id).disabled = state.busy;
   $('mode').querySelector('[value="image"]').disabled = !imageAllowed();
   for (const element of document.querySelectorAll('.image-option')) element.hidden = !image;
   for (const element of document.querySelectorAll('[data-retouch]')) element.disabled = state.busy;
@@ -38,14 +38,63 @@ async function refreshStatus() {
   if (!imageAllowed()) $('mode').value = 'chat';
   controls(); return true;
 }
+async function organize(body) {
+  try {await api('/api/folders', body); await history();}
+  catch (error) {$('chat-error').textContent = error.message;}
+}
+const folderIcon = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>';
 async function history() {
-  const result = await api('/api/conversations');
+  const [result, folders] = await Promise.all([api('/api/conversations'), api('/api/folders')]);
   const items = Array.isArray(result) ? result : result.conversations || [];
+  state.items = items; state.folders = folders;
+  const selected = $('folder').value;
+  const expanded = new Set([...$('conversations').querySelectorAll('details[open]')].map(e => e.dataset.folder));
+  $('folder').replaceChildren(new Option('Sans dossier', ''));
+  for (const folder of folders) $('folder').add(new Option(folder.name, folder.id));
+  $('folder').value = folders.some(f => f.id === selected) ? selected : '';
   $('conversations').replaceChildren();
-  if (!items.length) {const hint = document.createElement('p'); hint.className = 'empty-history'; hint.textContent = 'Vos créations apparaîtront ici'; $('conversations').append(hint);}
-  for (const item of items) {const button = document.createElement('button'); button.className = 'conversation'; button.textContent = item.title || 'Nouvelle création'; button.setAttribute('aria-current', String(item.id === state.conversation)); button.addEventListener('click', () => openConversation(item.id)); $('conversations').append(button);}
+  function addConversation(parent, item) {
+    const button = document.createElement('button'); button.className = 'conversation';
+    button.textContent = item.title || 'Nouvelle création';
+    button.setAttribute('aria-current', String(item.id === state.conversation));
+    button.addEventListener('click', () => openConversation(item.id)); parent.append(button);
+  }
+  for (const folder of folders) {
+    const group = document.createElement('details'); group.className = 'folder-group'; group.dataset.folder = folder.id;
+    const members = items.filter(item => item.folder_id === folder.id);
+    group.open = expanded.has(folder.id) || selected === folder.id || members.some(item => item.id === state.conversation);
+    const summary = document.createElement('summary'); summary.innerHTML = folderIcon;
+    const name = document.createElement('span'); name.textContent = folder.name;
+    const count = document.createElement('small'); count.textContent = String(members.length); summary.append(name, count); group.append(summary);
+    const actions = document.createElement('div'); actions.className = 'folder-actions';
+    for (const [label, action] of [['Nouvelle création', 'new'], ['Renommer', 'rename'], ['Supprimer', 'delete']]) {
+      const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
+      button.addEventListener('click', () => {
+        if (state.busy) return;
+        if (action === 'new') {$('new-chat').click(); $('folder').value = folder.id; return;}
+        if (action === 'rename') {const name = window.prompt('Nom du dossier', folder.name); if (name?.trim()) organize({action, folder_id: folder.id, name});}
+        if (action === 'delete' && window.confirm('Supprimer ce dossier ? Ses conversations seront conservées dans « Sans dossier ».')) organize({action, folder_id: folder.id});
+      }); actions.append(button);
+    }
+    group.append(actions); members.forEach(item => addConversation(group, item)); $('conversations').append(group);
+  }
+  const unfiled = items.filter(item => !item.folder_id || !folders.some(f => f.id === item.folder_id));
+  if (unfiled.length) {const title = document.createElement('p'); title.className = 'section-label'; title.textContent = 'SANS DOSSIER'; $('conversations').append(title); unfiled.forEach(item => addConversation($('conversations'), item));}
+  if (!items.length && !folders.length) {const hint = document.createElement('p'); hint.className = 'empty-history'; hint.textContent = 'Vos créations apparaîtront ici'; $('conversations').append(hint);}
   controls();
 }
+$('new-folder').addEventListener('click', async () => {
+  if (state.busy) return;
+  const name = window.prompt('Nom du nouveau dossier'); if (!name?.trim()) return;
+  try {const result = await api('/api/folders', {action: 'create', name}); await history(); $('new-chat').click(); $('folder').value = result.folder.id;}
+  catch (error) {$('chat-error').textContent = error.message;}
+});
+$('folder').addEventListener('change', async () => {
+  if (state.busy || !state.conversation) return;
+  const old = state.items.find(item => item.id === state.conversation)?.folder_id || '';
+  try {await api('/api/folders', {action: 'move', conversation_id: state.conversation, folder_id: $('folder').value || null}); await history();}
+  catch (error) {$('folder').value = old; $('chat-error').textContent = error.message;}
+});
 function imageURL(image) {const url = new URL(image.url || `/api/images/${encodeURIComponent(image.id)}`, location.origin); if (url.origin !== location.origin || !url.pathname.startsWith('/api/images/')) throw new Error('Adresse d’image refusée'); return url.href;}
 function useReference(image) {state.reference = image.id; $('reference-image').src = imageURL(image); $('reference').hidden = false; if (imageAllowed()) $('mode').value = 'image'; controls(); $('prompt').focus();}
 function removeReference() {state.reference = null; $('reference').hidden = true; $('reference-image').removeAttribute('src'); $('upload').value = '';}
@@ -120,11 +169,11 @@ function appendMessage(message) {
 function scrollBottom() {$('chat-scroll').scrollTop = $('chat-scroll').scrollHeight;}
 async function openConversation(id) {
   if (state.busy) return;
-  try {const conversation = await api(`/api/conversations/${encodeURIComponent(id)}`); state.conversation = conversation.id; $('messages').replaceChildren(); $('welcome').hidden = !!conversation.messages?.length; $('conversation-title').textContent = conversation.title || 'Création'; for (const message of conversation.messages || []) appendMessage(message); removeReference(); $('chat-error').textContent = ''; setMenu(false); await history(); scrollBottom();}
+  try {const conversation = await api(`/api/conversations/${encodeURIComponent(id)}`); state.conversation = conversation.id; $('folder').value = state.items.find(item => item.id === conversation.id)?.folder_id || ''; $('complexity').value = [...(conversation.messages || [])].reverse().find(item => item.complexity)?.complexity || 'standard'; $('messages').replaceChildren(); $('welcome').hidden = !!conversation.messages?.length; $('conversation-title').textContent = conversation.title || 'Création'; for (const message of conversation.messages || []) appendMessage(message); removeReference(); $('chat-error').textContent = ''; setMenu(false); await history(); scrollBottom();}
   catch (error) {$('chat-error').textContent = error.message;}
 }
 $('logout').addEventListener('click', async () => {try {await api('/api/logout', {}); state.conversation = null; state.status = null; $('messages').replaceChildren(); $('conversations').replaceChildren(); $('prompt').value = ''; removeReference(); showLogin();} catch (error) {$('chat-error').textContent = error.message;}});
-$('new-chat').addEventListener('click', () => {state.conversation = null; $('messages').replaceChildren(); $('welcome').hidden = false; $('conversation-title').textContent = 'Nouvelle création'; $('chat-error').textContent = ''; $('prompt').value = ''; removeReference(); setMenu(false); $('conversations').querySelectorAll('button').forEach(button => button.setAttribute('aria-current', 'false')); $('prompt').focus();});
+$('new-chat').addEventListener('click', () => {state.conversation = null; $('complexity').value = 'standard'; $('messages').replaceChildren(); $('welcome').hidden = false; $('conversation-title').textContent = 'Nouvelle création'; $('chat-error').textContent = ''; $('prompt').value = ''; removeReference(); setMenu(false); $('conversations').querySelectorAll('button').forEach(button => button.setAttribute('aria-current', 'false')); $('prompt').focus();});
 $('menu-toggle').addEventListener('click', () => setMenu(!$('workspace').classList.contains('menu-open')));
 $('remove-reference').addEventListener('click', removeReference);
 $('mode').addEventListener('change', controls);
@@ -142,7 +191,7 @@ $('composer').addEventListener('submit', async event => {
   const updateProgress = () => {$('progress').textContent = `${imageMode ? 'Création de votre image' : 'TRINITY prépare sa réponse'}… ${Math.floor((Date.now() - started) / 1000)} s · Vous pouvez patienter ici`;}; updateProgress(); state.timer = setInterval(updateProgress, 1000);
   const pending = appendMessage({role: 'user', text: message}); scrollBottom();
   let completed = false;
-  try {const result = await api('/api/chat', {conversation_id: state.conversation, message, mode: $('mode').value, reference_id: state.reference, size: $('size').value, quality: $('quality').value}); state.conversation = result.conversation_id; appendMessage(result.message); completed = true; $('prompt').value = ''; removeReference(); scrollBottom();}
+  try {const result = await api('/api/chat', {conversation_id: state.conversation, message, mode: $('mode').value, reference_id: state.reference, size: $('size').value, quality: $('quality').value, complexity: $('complexity').value}); const created = !state.conversation; state.conversation = result.conversation_id; appendMessage(result.message); completed = true; $('prompt').value = ''; removeReference(); scrollBottom(); if (created && $('folder').value) {try {await api('/api/folders', {action: 'move', conversation_id: state.conversation, folder_id: $('folder').value});} catch (error) {$('chat-error').textContent = 'Création enregistrée sans classement : ' + error.message;}}}
   catch (error) {pending.remove(); $('chat-error').textContent = `${error.message} Aucune nouvelle demande n’a été envoyée automatiquement. Consultez l’historique avant de réessayer.`; $('welcome').hidden = !!$('messages').children.length;}
   finally {clearInterval(state.timer); state.busy = false; $('progress').hidden = true; controls();}
   try {await refreshStatus(); await history(); if (completed) await openConversation(state.conversation);} catch (error) {$('chat-error').textContent = `L’actualisation de l’atelier a échoué : ${error.message}`;}
