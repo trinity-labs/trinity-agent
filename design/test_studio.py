@@ -88,6 +88,76 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(payload['model'],'openrouter/free')
         self.assertEqual(payload['provider']['max_price'],{'prompt':0,'completion':0})
 
+    def test_routing_is_independent_of_force(self):
+        reply = {'choices': [{'message': {'content': 'Bonjour'}}]}
+        with patch.object(ds, 'api_request', return_value=reply) as request:
+            for force in ds.COMPLEXITY:
+                result = self.app.chat({'message': 'Peux-tu traduire bonjour en anglais ?', 'complexity': force})
+                self.assertEqual(result['message']['provider'], 'openrouter')
+                self.assertIn(ds.COMPLEXITY[force], request.call_args.args[2]['messages'][0]['content'])
+            self.assertEqual(self.app.status()['budget']['reserved_usd'], 0)
+            first = self.app.chat({'message': 'Écris un script Python de migration', 'complexity': 'simple'})
+            self.assertEqual(first['message']['provider'], 'openai')
+            follow = self.app.chat({'message': 'Continue', 'conversation_id': first['conversation_id']})
+            self.assertEqual(follow['message']['provider'], 'openai')
+
+    def test_simple_requests_and_research(self):
+        for text in ['Bonjour', '2+3', 'Reformule cette phrase', 'Rédige un petit mail']:
+            self.assertTrue(ds.routine_text(text, []), text)
+        for text in ['Prix actuel de la MINI ?', 'Vérifie tes sources', 'Corrige ce code', 'Traduis ' + 'x'*701]:
+            self.assertFalse(ds.routine_text(text, []), text)
+
+    def test_free_limits_switch_once_to_budgeted_openai(self):
+        (self.config.parent / 'groq').mkdir()
+        (self.config.parent / 'groq' / 'GROQ_API_KEY').write_text('fake')
+        limits = [ds.Failure('limit', 429)] * len(ds.GROQ_MODELS)
+        with patch.object(ds, 'api_request', side_effect=limits + [ds.Failure('quota', 402),
+                {'choices': [{'message': {'content': 'Bonjour'}}]}]) as request:
+            answer = self.app.chat({'message': 'Bonjour'})
+        self.assertEqual(answer['message']['provider'], 'openai')
+        self.assertEqual(request.call_count, len(limits) + 2)
+        self.assertEqual(self.app.status()['budget']['reserved_usd'], .05)
+
+    def test_no_loop_or_overspend_after_free_limit(self):
+        with patch.object(ds, 'api_request', side_effect=ds.Failure('limit', 429)) as request:
+            self.failure(429, self.app.chat, {'message': 'Bonjour'})
+            self.assertEqual(request.call_count, 2)
+            self.assertEqual(self.app.status()['budget']['reserved_usd'], 0)
+            self.app.reserve(100)
+            request.reset_mock()
+            self.failure(429, self.app.chat, {'message': 'Bonjour'})
+            self.assertEqual(request.call_count, 1)
+
+    def test_uncertain_free_reply_never_spends_credit(self):
+        with patch.object(ds, 'api_request', side_effect=ds.Failure('uncertain', 502)) as request:
+            self.failure(502, self.app.chat, {'message': 'Bonjour'})
+            request.assert_called_once()
+            self.assertEqual(self.app.status()['budget']['reserved_usd'], 0)
+
+    def test_temporary_limit_uses_groq_without_blocking_credit(self):
+        (self.config.parent / 'groq').mkdir()
+        (self.config.parent / 'groq' / 'GROQ_API_KEY').write_text('fake')
+        limit = urllib.error.HTTPError('https://api.example.invalid', 429, 'limit', {}, io.BytesIO(b'{}'))
+        response = io.BytesIO(b'{"choices":[{"message":{"content":"ok"}}]}')
+        with patch.object(ds.urllib.request, 'urlopen', side_effect=[limit, response]) as request:
+            answer = self.app.chat({'message': 'un concept', 'mode': 'chat'})
+        self.assertEqual(answer['message']['provider'], 'groq')
+        self.assertEqual(request.call_args.args[0].host, 'api.groq.com')
+        self.assertEqual(request.call_args.args[0].get_header('User-agent'), 'TRINITY')
+        self.assertTrue(self.app.status()['openai_enabled'])
+        self.assertEqual(self.app.status()['budget']['reserved_usd'], 0)
+
+    def test_local_cap_rotates_groq_then_openrouter(self):
+        (self.config.parent / 'groq').mkdir()
+        (self.config.parent / 'groq' / 'GROQ_API_KEY').write_text('fake')
+        with patch.object(self.app, 'status', return_value={'openai_enabled': False}), patch.object(
+                ds, 'api_request', side_effect=[ds.Failure('limit', 429)] * len(ds.GROQ_MODELS)
+                + [{'choices': [{'message': {'content': 'ok'}}]}]) as request:
+            answer = self.app.chat({'message': 'un concept', 'mode': 'chat'})
+        self.assertEqual(answer['message']['provider'], 'openrouter')
+        self.assertEqual([c.args[2]['model'] for c in request.call_args_list], [*ds.GROQ_MODELS, ds.FREE_MODEL])
+        self.assertEqual(request.call_args.args[2]['provider']['max_price'], {'prompt': 0, 'completion': 0})
+
     def test_image_never_falls_back_to_paid_or_free_provider(self):
         self.policy['remaining_usd']=10; self.write_policy()
         with patch.object(ds,'api_request',side_effect=ds.Failure('quota',402)) as request:
@@ -184,7 +254,7 @@ class StudioTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
 
-        def request(path, body=None, headers=None, host='design.oscrown.fr'):
+        def request(path, body=None, headers=None, host='family.oscrown.fr'):
             connection = http.client.HTTPConnection('127.0.0.1', server.server_port)
             try:
                 request_headers = {'Host': host, 'User-Agent': 'isolated-test', **(headers or {})}
@@ -198,7 +268,7 @@ class StudioTests(unittest.TestCase):
         account_host = 'accounts.oscrown.fr'
         account_headers = {'Origin': 'https://' + account_host,
                            'Content-Type': 'application/json', 'X-Requested-With': 'OSC-Design'}
-        design_headers = {**account_headers, 'Origin': 'https://design.oscrown.fr'}
+        design_headers = {**account_headers, 'Origin': 'https://family.oscrown.fr'}
         credentials = {'email': 'owner@example.org', 'password': 'temporary-password-123'}
         self.assertEqual(request('/api/auth/session', host='evil.invalid')[0], 421)
         for path in ('/api/conversations', '/api/images/' + 'a' * 32, '/../config/identity.key'):
@@ -206,7 +276,7 @@ class StudioTests(unittest.TestCase):
         self.assertFalse(json.loads(request('/api/status')[2])['authenticated'])
         self.assertEqual(request('/api/conversations', host=account_host)[0], 404)
         for bad in ({}, {**account_headers, 'Origin': 'https://evil.invalid'},
-                    {**account_headers, 'Origin': 'https://design.oscrown.fr'},
+                    {**account_headers, 'Origin': 'https://family.oscrown.fr'},
                     {**account_headers, 'X-Requested-With': 'wrong'}):
             self.assertEqual(request('/api/auth/login', credentials, bad, account_host)[0], 403)
         self.assertEqual(request('/api/auth/login', credentials,
@@ -243,6 +313,14 @@ class StudioTests(unittest.TestCase):
         session = json.loads(request('/api/auth/session', headers=account_headers, host=account_host)[2])
         self.assertTrue(session['authenticated'])
         self.assertTrue(session['design_allowed'])
+        (self.app.public).mkdir(exist_ok=True)
+        (self.app.public / 'login.html').write_text('Login')
+        for path in ('/', '/?app=design', '/?next=https://example.org/'):
+            status, headers, _ = request(path, headers=account_headers, host=account_host)
+            self.assertEqual(status, 302)
+            self.assertEqual(headers['Location'], 'https://family.oscrown.fr/')
+            self.assertEqual(headers['Cache-Control'], 'no-store')
+        self.assertEqual(request('/', host=account_host)[2], b'Login')
         self.assertEqual(session['user'], {'email': 'owner@example.org'})
         self.assertEqual(request('/api/chat', {}, {**design_headers, 'Origin': 'https://' + account_host})[0], 403)
         if importlib.util.find_spec('PIL'):
@@ -262,6 +340,7 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(request('/api/chat', {}, account_headers, account_host)[0], 404)
         with identity._db() as db:
             db.execute('UPDATE users SET design_allowed=0')
+        self.assertEqual(request('/?app=design', headers=account_headers, host=account_host)[2], b'Login')
         self.assertEqual(request('/api/conversations', headers=design_headers)[0], 403)
         self.assertEqual(request('/api/chat', {}, design_headers)[0], 403)
         self.assertFalse(json.loads(request('/api/status', headers=design_headers)[2])['openai_enabled'])

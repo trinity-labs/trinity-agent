@@ -19,7 +19,7 @@ services:
       - "${IDE_BIND_ADDRESS:-127.0.0.1}:${IDE_PORT:-5734}:8080"
     cpus: 6
     mem_limit: 10g
-    restart: "no"
+    restart: always
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
       interval: 10s

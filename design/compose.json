@@ -1,5 +1,6 @@
 {
   "name": "osc-design",
+  "volumes": {"groq": {"external": true, "name": "osc-design-groq"}},
   "services": {
     "studio": {
       "image": "osc-design:20261217",
@@ -11,6 +12,7 @@
       "volumes": [
         "/var/lib/trinity/osc-design:/data",
         "/etc/trinity/osc-design:/run/design:ro",
+        "groq:/run/groq:ro",
         {
           "type": "bind",
           "source": "/mnt/osc-design-users",
@@ -33,7 +35,7 @@
       "pids_limit": 64,
       "mem_limit": "512m",
       "cpus": 1,
-      "restart": "unless-stopped",
+      "restart": "always",
       "healthcheck": {
         "test": [
           "CMD",

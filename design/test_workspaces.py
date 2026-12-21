@@ -43,6 +43,56 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIsNone(self.alice.conversations()[0]['folder_id'])
         self.assertEqual(len(self.alice.conversation(cid)['messages']), 2)
 
+    def test_folder_color_validation_and_persistence(self):
+        folder = self.alice.organize({'action': 'create', 'name': 'Couleurs'})['folder']
+        body = {'action': 'color', 'folder_id': folder['id'], 'color': '#12AB34'}
+        self.alice.organize(body)
+        self.assertEqual(self.alice.folders()[0]['color'], '#12ab34')
+        fresh = ds.CloudStudio(self.app, self.workspaces, 'a' * 32)
+        self.assertEqual(fresh.folders()[0]['color'], '#12ab34')
+        with self.assertRaises(ds.Failure): self.bob.organize(body)
+        for color in ['red', '#fff', 'url(test)', None]:
+            with self.assertRaises(ds.Failure): self.alice.organize({**body, 'color': color})
+        self.assertEqual(self.alice.folders()[0]['color'], '#12ab34')
+
+    def test_folder_order_persists_and_is_private(self):
+        folders = [self.alice.organize({'action': 'create', 'name': name})['folder'] for name in ['A', 'B', 'C']]
+        self.alice.organize({'action': 'reorder', 'folder_id': folders[2]['id'], 'position': 0})
+        fresh = ds.CloudStudio(self.app, self.workspaces, 'a' * 32)
+        self.assertEqual([f['name'] for f in fresh.folders()], ['C', 'A', 'B'])
+        with self.assertRaises(ds.Failure): self.bob.organize({'action': 'reorder', 'folder_id': folders[0]['id'], 'position': 0})
+        for pos in [-1, 3, True, '1']:
+            with self.assertRaises(ds.Failure): self.alice.organize({'action': 'reorder', 'folder_id': folders[0]['id'], 'position': pos})
+        self.alice.organize({'action': 'update', 'folder_id': folders[2]['id'], 'name': 'C', 'color': '#abcdef', 'position': 2})
+        self.assertEqual([f['name'] for f in self.alice.folders()], ['A', 'B', 'C'])
+
+    def test_folder_update_is_atomic(self):
+        folder = self.alice.organize({'action': 'create', 'name': 'Initial'})['folder']
+        body = {'action': 'update', 'folder_id': folder['id'], 'name': 'Nouveau', 'color': 'invalid'}
+        with self.assertRaises(ds.Failure): self.alice.organize(body)
+        self.assertEqual(self.alice.folders()[0]['name'], 'Initial')
+        self.alice.organize({**body, 'color': '#abcdef'})
+        self.assertEqual(self.alice.folders()[0]['name'], 'Nouveau')
+        self.assertEqual(self.alice.folders()[0]['color'], '#abcdef')
+        with self.assertRaises(ds.Failure): self.bob.organize({**body, 'color': '#abcdef'})
+
+    def test_delete_conversation_is_private_and_removes_membership(self):
+        cid = 'c' * 32
+        self.alice.save_exchange(cid, 'Test', {'text': 'question'}, {'text': 'answer'})
+        folder = self.alice.organize({'action': 'create', 'name': 'Test'})['folder']
+        self.alice.organize({'action': 'move', 'conversation_id': cid, 'folder_id': folder['id']})
+        with self.assertRaises(ds.Failure): self.bob.delete_conversation(cid)
+        self.assertEqual(len(self.alice.conversations()), 1)
+        self.app.job_lock.acquire()
+        try:
+            with self.assertRaises(ds.Failure): self.alice.delete_conversation(cid)
+        finally: self.app.job_lock.release()
+        self.alice.delete_conversation(cid)
+        self.assertEqual(self.alice.conversations(), [])
+        self.assertNotIn(cid, self.alice.organization()['memberships'])
+        with self.assertRaises(ds.Failure): self.alice.conversation(cid)
+        with self.assertRaises(ds.Failure): self.alice.delete_conversation('../escape')
+
     def test_complexity_guides_provider_and_is_saved_without_changing_free_cap(self):
         with patch.object(ds, 'api_request', return_value={'choices': [{'message': {'content': 'answer'}}]}) as request:
             result = self.alice.chat({'message': 'Design', 'complexity': 'complex'})
@@ -55,6 +105,14 @@ class WorkspaceTests(unittest.TestCase):
             with self.assertRaises(ds.Failure):
                 self.alice.chat({'message': 'Design', 'complexity': 'unlimited'})
             request.assert_not_called()
+
+    def test_default_is_simple_and_generalist(self):
+        with patch.object(ds, 'api_request', return_value={'choices': [{'message': {'content': 'Bonjour'}}]}) as request:
+            result = self.alice.chat({'message': 'Traduis hello en français'})
+            system = request.call_args.args[2]['messages'][0]['content']
+            self.assertIn('assistant généraliste', system)
+            self.assertIn(ds.COMPLEXITY['simple'], system)
+            self.assertEqual(result['message']['complexity'], 'simple')
 
     def test_histories_images_and_reference_ids_are_private(self):
         from PIL import Image
@@ -121,8 +179,8 @@ class WorkspaceTests(unittest.TestCase):
         self.alice.save_exchange(cid, 'alice private', {'text':'secret'}, {'text':'answer'})
         def request(path, user, body=None):
             c = http.client.HTTPConnection('127.0.0.1', server.server_port)
-            headers = {'Host':'design.oscrown.fr', 'Cookie':'__Secure-osc_session='+user,
-                       'Origin':'https://design.oscrown.fr', 'Content-Type':'application/json', 'X-Requested-With':'OSC-Design'}
+            headers = {'Host':'family.oscrown.fr', 'Cookie':'__Secure-osc_session='+user,
+                       'Origin':'https://family.oscrown.fr', 'Content-Type':'application/json', 'X-Requested-With':'OSC-Design'}
             c.request('GET' if body is None else 'POST', path, json.dumps(body) if body else None, headers)
             r=c.getresponse(); result=(r.status,json.loads(r.read())); c.close(); return result
         code, result = request('/api/folders', 'a', {'action': 'create', 'name': 'Alice'})
@@ -149,5 +207,53 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(len(self.alice.conversation(cid)['messages']), 2)
         self.assertEqual(len(list((self.alice.root / 'conversations').iterdir())), 1)
 
+
+
+    def recent_exchange(self, age=0):
+        cid='d'*32
+        created=(datetime.now(timezone.utc)-timedelta(seconds=age)).isoformat()
+        self.alice.save_exchange(cid,'Question',{'role':'user','text':'Question','created_at':created,'images':[]},{'role':'assistant','text':'Ancienne réponse','created_at':created,'images':[]})
+        item=self.alice.conversation(cid)
+        return cid,{'conversation_id':cid,'message':'Question corrigée','mode':'auto','edit_created_at':created,'edit_revision':item['updated_at']}
+
+    def test_edit_recent_replaces_only_after_success_and_keeps_revision(self):
+        cid,body=self.recent_exchange()
+        with patch.object(self.alice,'status',return_value={'openai_enabled':False}), patch.object(self.alice,'free_chat',return_value=('Nouvelle réponse','test','test')):
+            self.alice.chat(body)
+        item=self.alice.conversation(cid)
+        self.assertEqual(len(item['messages']),2)
+        self.assertEqual(item['messages'][0]['text'],'Question corrigée')
+        self.assertEqual(item['messages'][1]['text'],'Nouvelle réponse')
+        self.assertEqual(item['revisions'][0]['messages'][1]['text'],'Ancienne réponse')
+        self.assertEqual(item['messages'][0]['created_at'],body['edit_created_at'])
+        with self.assertRaises(ds.Failure): self.alice.chat(body)
+
+    def test_edit_failure_preserves_original(self):
+        cid,body=self.recent_exchange()
+        before=self.alice.conversation(cid)
+        with patch.object(self.alice,'status',return_value={'openai_enabled':False}), patch.object(self.alice,'free_chat',side_effect=ds.Failure('provider unavailable',502)):
+            with self.assertRaises(ds.Failure): self.alice.chat(body)
+        self.assertEqual(self.alice.conversation(cid),before)
+
+    def test_edit_expired_and_other_account_rejected_before_provider(self):
+        cid,body=self.recent_exchange(86401)
+        with patch.object(self.alice,'free_chat') as provider:
+            with self.assertRaises(ds.Failure): self.alice.chat(body)
+            provider.assert_not_called()
+        with self.assertRaises(ds.Failure): self.bob.chat(body)
+
+
+    def test_rename_preserves_messages_and_is_private(self):
+        cid,body=self.recent_exchange(90000)
+        before=self.alice.conversation(cid)['messages']
+        self.alice.rename_conversation(cid,'  Nouveau titre  ')
+        self.assertEqual(self.alice.conversation(cid)['title'],'Nouveau titre')
+        self.assertEqual(self.alice.conversation(cid)['messages'],before)
+        with self.assertRaises(ds.Failure): self.bob.rename_conversation(cid,'Interdit')
+        for title in ('', ' ', 'x'*81, None):
+            with self.assertRaises(ds.Failure): self.alice.rename_conversation(cid,title)
+        with self.alice.job_lock:
+            with self.assertRaises(ds.Failure): self.alice.rename_conversation(cid,'En cours')
+        self.assertEqual(self.alice.conversation(cid)['title'],'Nouveau titre')
 
 if __name__ == '__main__': unittest.main()

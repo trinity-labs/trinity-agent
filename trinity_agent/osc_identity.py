@@ -7,6 +7,8 @@ import smtplib
 import ssl
 from email.message import EmailMessage
 from email.utils import formataddr
+from html import escape
+from urllib.parse import urlsplit
 import os
 import re
 from pathlib import Path
@@ -46,6 +48,68 @@ def _password_ok(encoded, password):
             return False
 
 
+
+
+MAIL_TEMPLATES = {
+    'code': ('Votre code de connexion OSCrown', 'Votre code de connexion', 'Saisissez ce code pour accéder à votre compte OSCrown'),
+    'welcome': ('Bienvenue chez OSCrown', 'Bienvenue chez OSCrown', 'Votre compte OSCrown a été créé. Vous pouvez accéder à votre espace personnel avec les accès qui vous ont été communiqués.'),
+    'verify_email': ('Confirmez votre adresse e-mail OSCrown', 'Confirmez votre adresse e-mail', 'Confirmez cette adresse pour terminer la vérification de votre compte OSCrown.'),
+    'new_login': ('Nouvelle connexion à votre compte OSCrown', 'Nouvelle connexion', 'Une connexion à votre compte OSCrown vient d’être validée. Si vous en êtes à l’origine, aucune action n’est nécessaire.'),
+    'reset_password': ('Réinitialisez votre mot de passe OSCrown', 'Réinitialisez votre mot de passe', 'Une demande de réinitialisation a été reçue pour votre compte OSCrown. Utilisez le lien sécurisé ci-dessous pour choisir un nouveau mot de passe.'),
+    'password_changed': ('Votre mot de passe OSCrown a été modifié', 'Mot de passe modifié', 'Le mot de passe de votre compte OSCrown vient d’être modifié. Si vous en êtes à l’origine, aucune action n’est nécessaire.'),
+}
+
+
+def render_osc_email(kind, *, code=None, action_url=None):
+    """Shared HTML and plain-text presentation; does not create tokens or send mail."""
+    subject, title, intro = MAIL_TEMPLATES[kind]
+    account = 'https://accounts.oscrown.fr/'
+    action = account
+    if kind in ('verify_email', 'reset_password'):
+        parsed = urlsplit(action_url or '')
+        if parsed.scheme != 'https' or parsed.netloc != 'accounts.oscrown.fr' or parsed.username or parsed.password or any(ord(c) < 32 for c in action_url):
+            raise ValueError('A trusted OSCrown account action URL is required')
+        action = action_url
+    body = f'<h1 style="margin:0 0 16px;font-size:24px;line-height:1.3;color:#232323">{escape(title)}</h1><p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#666">{escape(intro)}</p>'
+    text = 'OXFORD STOLEN CROWN | Votre compte OSCrown\n\n' + title + '\n\n' + intro
+    if kind == 'code':
+        if not isinstance(code, str) or not re.fullmatch(r'[0-9]{6}', code):
+            raise ValueError('Invalid verification code')
+        body += f'<div style="padding:20px 8px;text-align:center;background:#f5f4f2;border:1px solid #dededb;border-radius:4px"><strong style="display:block;font-size:40px;font-weight:800;line-height:1.3;letter-spacing:4px;white-space:nowrap;user-select:all">{code}</strong></div>'
+        note = 'Valable pendant 5 minutes · Utilisable une seule fois. Ne partagez jamais ce code. Si vous n’avez pas demandé cette connexion, ignorez cet e-mail.'
+        text += '\n\n' + code
+    else:
+        labels = {'verify_email': 'Confirmer mon adresse', 'reset_password': 'Choisir un nouveau mot de passe'}
+        label = labels.get(kind, 'Accéder à mon compte')
+        body += f'<p style="margin:24px 0"><a href="{escape(action, quote=True)}" style="display:inline-block;padding:14px 22px;background:#ff7800;color:#131313;text-decoration:none;font-size:15px;font-weight:bold;border-radius:4px">{label}</a></p>'
+        text += '\n\n' + label + ' : ' + action
+        if kind in ('verify_email', 'reset_password'):
+            note = 'Si vous n’avez pas fait cette demande, ignorez cet e-mail. Ne partagez pas ce lien.'
+        elif kind in ('new_login', 'password_changed'):
+            note = 'Si vous ne reconnaissez pas cette activité, contactez l’administration OSCrown depuis votre canal habituel.'
+        else:
+            note = 'Ne communiquez jamais votre mot de passe ni vos codes de connexion.'
+    body += f'<p style="margin:20px 0 0;font-size:13px;line-height:1.6;color:#777">{escape(note)}</p>'
+    text += '\n\n' + note + '\n\nVotre compte : ' + account + '\nConditions générales d’utilisation : https://oscrown.fr/cgu/\nConditions générales de vente : https://oscrown.fr/cgv/'
+    html = f'''<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{escape(subject)}</title></head>
+<body style="margin:0;padding:0;background-color:#f3f2ef;font-family:Arial,Helvetica,sans-serif;color:#232323">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f3f2ef"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#ffffff">
+<tr><td style="padding:28px 24px;background-color:#131313;border-bottom:4px solid #ff7800">
+<img src="cid:osc-white-logo" alt="OSCrown" width="64" height="64" style="display:block;width:64px;height:64px;border:0">
+<div style="margin-top:8px;font-size:12px;letter-spacing:2px;color:#a4a4a4">OXFORD STOLEN CROWN</div>
+</td></tr>
+<tr><td style="padding:32px 24px">
+{body}</td></tr>
+<tr><td style="padding:24px;background-color:#131313;color:#a4a4a4;font-size:11px;line-height:1.8">
+<a href="https://accounts.oscrown.fr/" style="color:#ff7800;text-decoration:none;font-size:13px">Votre compte OSCrown</a>
+<p style="margin:12px 0 0">OXFORD STOLEN CROWN</p>
+<a href="https://oscrown.fr/cgu/" style="color:#a4a4a4;text-decoration:underline;opacity:0.33">Conditions générales d’utilisation</a><br>
+<a href="https://oscrown.fr/cgv/" style="color:#a4a4a4;text-decoration:underline;opacity:0.33">Conditions générales de vente</a>
+</td></tr></table>
+</td></tr></table></body></html>'''
+    return subject, text, html
 
 
 class Identity:
@@ -92,6 +156,8 @@ class Identity:
             CREATE TABLE IF NOT EXISTS limits (
               bucket TEXT PRIMARY KEY, started REAL NOT NULL, count INTEGER NOT NULL);
             ''')
+            if 'remember_until' not in {row[1] for row in db.execute('PRAGMA table_info(sessions)')}:
+                db.execute('ALTER TABLE sessions ADD COLUMN remember_until REAL NOT NULL DEFAULT 0')
         os.chmod(self.path, 0o600)
         if _DUMMY is None:
             _DUMMY = _password_hash(secrets.token_urlsafe(32))
@@ -108,14 +174,25 @@ class Identity:
             db.close()
 
     def _send_email(self, email, code):
+        return self.send_account_email(email, 'code', code=code)
+
+    def send_account_email(self, email, kind, **values):
+        subject, text, html = render_osc_email(kind, **values)
         config = json.loads((self.config_root / 'smtp.json').read_text())
         message = EmailMessage()
-        message['From'] = formataddr((config.get('from_name', 'OSC'), config['from_address']))
+        sender = config.get('from_name')
+        if not sender or sender == 'OSC':
+            sender = 'OSCrown'
+        message['From'] = formataddr((sender, config['from_address']))
         message['To'] = email
-        message['Subject'] = 'Votre code de connexion OSC'
-        message.set_content('Votre code de connexion OSC : ' + code +
-                            '\n\nCe code expire dans 5 minutes et ne peut être utilisé qu’une fois.'
-                            '\nNe partagez jamais ce code. Si vous n’avez pas demandé cette connexion, ignorez cet e-mail.')
+        message['Subject'] = subject
+        if config.get('reply_to'):
+            message['Reply-To'] = config['reply_to']
+        message.set_content(text)
+        message.add_alternative(html, subtype='html')
+        logo = Path(__file__).resolve().parent.parent / 'design/public/logo-white-email.png'
+        message.get_payload()[-1].add_related(logo.read_bytes(), maintype='image', subtype='png',
+                                            cid='<osc-white-logo>', disposition='inline')
         with smtplib.SMTP(config['host'], int(config.get('port', 587)), timeout=15) as smtp:
             smtp.ehlo()
             smtp.starttls(context=ssl.create_default_context())
@@ -244,7 +321,8 @@ class Identity:
             db.execute('DELETE FROM browsers WHERE expires<=?', (now,))
             browser = db.execute('SELECT * FROM browsers WHERE digest=?', (_hash(browser_token),)).fetchone() if isinstance(browser_token, str) and len(browser_token) <= 256 else None
             if not setup and browser and browser['user_id'] == row['id'] and browser['password'] == row['password'] and hmac.compare_digest(browser['binding'], self._binding('', ua)):
-                return {'token': self._new_session(db, row['id'], ua, now)}
+                return {'token': self._new_session(db, row['id'], ua, now, browser['expires']),
+                        'session_max_age': max(1, int(browser['expires'] - now))}
             db.execute('DELETE FROM challenges WHERE expires < ?', (now,))
             db.execute('DELETE FROM challenges WHERE user_id=?', (row['id'],))
             db.execute('INSERT INTO challenges(digest,user_id,expires,binding,secret) VALUES(?,?,?,?,?)',
@@ -263,11 +341,11 @@ class Identity:
         return {'challenge_token': token, 'setup_required': setup, 'delivery': 'email',
                 'masked_email': local[:1] + '***@' + domain}
 
-    def _new_session(self, db, uid, ua, now):
-        db.execute('DELETE FROM sessions WHERE created<=? OR seen<=?', (now - 43200, now - 1800))
+    def _new_session(self, db, uid, ua, now, remember_until=0):
+        db.execute('DELETE FROM sessions WHERE (remember_until>0 AND remember_until<=?) OR (remember_until=0 AND (created<=? OR seen<=?))', (now, now - 43200, now - 1800))
         db.execute('DELETE FROM sessions WHERE user_id=? AND digest NOT IN (SELECT digest FROM sessions WHERE user_id=? ORDER BY created DESC LIMIT 9)', (uid, uid))
         token = secrets.token_urlsafe(32)
-        db.execute('INSERT INTO sessions VALUES(?,?,?,?,?)', (_hash(token), uid, now, now, self._binding('', ua)))
+        db.execute('INSERT INTO sessions(digest,user_id,created,seen,binding,remember_until) VALUES(?,?,?,?,?,?)', (_hash(token), uid, now, now, self._binding('', ua), remember_until))
         return token
 
     def change_password(self, challenge_token, new_password, ip='', ua=''):
@@ -310,8 +388,9 @@ class Identity:
                     error = IdentityError('Vérification invalide ou expirée', 401)
                 else:
                     db.execute('DELETE FROM challenges WHERE user_id=?', (user['id'],))
-                    result = {'token': self._new_session(db, user['id'], ua, now)}
+                    result = {'token': self._new_session(db, user['id'], ua, now, now + 86400 if remember is True else 0)}
                     if remember is True:
+                        result['session_max_age'] = 86400
                         browser_token = secrets.token_urlsafe(32)
                         db.execute('DELETE FROM browsers WHERE expires<=?', (now,))
                         db.execute('DELETE FROM browsers WHERE user_id=? AND digest NOT IN (SELECT digest FROM browsers WHERE user_id=? ORDER BY expires DESC LIMIT 9)', (user['id'], user['id']))
@@ -331,7 +410,9 @@ class Identity:
             row = db.execute('SELECT s.*,u.email,u.enabled,u.bootstrap,u.design_allowed FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.digest=?', (_hash(token),)).fetchone()
             if not row:
                 return None
-            if not row['enabled'] or row['bootstrap'] or row['created'] + 43200 <= now or row['seen'] + 1800 <= now or not hmac.compare_digest(row['binding'], self._binding('', ua)):
+            expired = row['remember_until'] <= now if row['remember_until'] else (row['created'] + 43200 <= now or row['seen'] + 1800 <= now)
+            # Device emulation changes the User-Agent without changing the session cookie.
+            if not row['enabled'] or row['bootstrap'] or expired:
                 db.execute('DELETE FROM sessions WHERE digest=?', (_hash(token),))
                 return None
             db.execute('UPDATE sessions SET seen=? WHERE digest=?', (now, _hash(token)))

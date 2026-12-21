@@ -65,7 +65,7 @@
   window.visualViewport?.addEventListener('resize', fitViewport);
   fitViewport();
 
-  const destination = 'https://design.oscrown.fr/';
+  const destination = 'https://family.oscrown.fr/';
   const panels = ['loading', 'credentials-panel', 'password-panel', 'verification-panel', 'connected-panel'];
   let challenge = null;
   let setup = false;
@@ -101,17 +101,18 @@
   async function session() {
     const current = await api('/api/auth/session');
     if (!current.authenticated) {show('credentials-panel'); return;}
+    if (current.design_allowed) {location.replace(destination); return;}
     show('connected-panel');
     $('connected-email').textContent = current.user?.email || 'Votre compte OSC est connecté';
-    $('open-design').hidden = !current.design_allowed;
-    $('access-status').textContent = current.design_allowed ? 'Votre compte peut accéder à l’atelier Design' : 'Votre compte est connecté mais l’accès à l’atelier Design n’est pas encore autorisé. Contactez l’administrateur OSC';
+    $('open-design').hidden = true;
+    $('access-status').textContent = 'Votre compte est connecté mais l’accès à l’atelier Design n’est pas encore autorisé. Contactez l’administrateur OSC';
   }
   $('credentials-form').addEventListener('submit', async event => {
     event.preventDefault(); if (busy) return;
     working(true); $('account-error').textContent = '';
     try {
       const result = await api('/api/auth/login', {email: $('email').value.trim(), password: $('password').value});
-      if (result.ok === true) {location.assign(destination); return;}
+      if (result.ok === true) {location.replace(destination); return;}
       if (typeof result.challenge_token !== 'string' || !result.challenge_token) throw new Error('La vérification de connexion est indisponible');
       challenge = result.challenge_token; setup = result.setup_required === true; $('password').value = '';
       if (setup) {
@@ -158,7 +159,7 @@
       const result = await api('/api/auth/verify', body);
       if (result.ok !== true) throw new Error('La connexion n’a pas été confirmée');
       clearChallenge();
-      location.assign(destination);
+      location.replace(destination);
     } catch (error) {$('account-error').textContent = error.message + ' Vérifiez le dernier code reçu par e-mail';}
     finally {working(false);}
   });

@@ -144,6 +144,13 @@ RUN apk add --no-cache --virtual .code-server-build-deps \
         /tmp/* \
         /var/tmp/*
 
+# Use VS Code's supported Node navigator setting for the remote extension host.
+# Machine is outside the persisted User/extensions mounts in docker-compose.yml.
+RUN mkdir -p /root/.local/share/code-server/Machine \
+    && printf '%s\n' '{"extensions.supportNodeGlobalNavigator": true}' \
+        > /root/.local/share/code-server/Machine/settings.json \
+    && node -e "const s=require('/root/.local/share/code-server/Machine/settings.json'); if(s['extensions.supportNodeGlobalNavigator'] !== true) process.exit(1)"
+
 # =============================================================================
 # BUN
 # =============================================================================

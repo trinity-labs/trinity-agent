@@ -25,4 +25,9 @@ footer a{flex:1}
 
 input.password-username:not([type=checkbox]){position:absolute;width:1px;height:1px;padding:0;border:0;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
 
-.otp-fields{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;max-width:400px;margin:18px 0 0}.otp-fields input.otp-digit{min-width:0;width:100%;aspect-ratio:1;padding:0;text-align:center;font-size:24px;line-height:1;border-radius:4px}
+.otp-fields{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:50px;margin:18px 0 0}.otp-fields input.otp-digit{min-width:0;width:100%;aspect-ratio:1;padding:0;text-align:center;font-size:24px;line-height:1;border-radius:4px}
+@media(max-width:520px){
+  .saved-label{display:flex;align-items:center;gap:10px;font-size:11px;cursor:pointer}
+  .otp-fields{gap:clamp(6px,2vw,10px)}
+  .otp-fields input.otp-digit{height:auto;min-height:44px;font-size:24px}
+}

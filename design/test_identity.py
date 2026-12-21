@@ -111,6 +111,36 @@ class IdentityTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM challenges').fetchone()[0], 0)
             self.assertEqual(db.execute('SELECT count(*) FROM sessions').fetchone()[0], 0)
 
+    def test_osc_email_has_html_banner_footer_and_copyable_code(self):
+        from email import policy
+        from email.parser import BytesParser
+        (self.identity.config_root / 'smtp.json').write_text(json.dumps({
+            'host': 'mail.example.invalid', 'username': 'test', 'password': 'fake',
+            'from_address': 'noreply@example.org'}))
+        with patch('trinity_agent.osc_identity.smtplib.SMTP') as transport:
+            smtp = transport.return_value.__enter__.return_value
+            smtp.send_message.return_value = {}
+            self.identity._send_email('recipient@example.org', '012345')
+            smtp.starttls.assert_called_once()
+            sent = smtp.send_message.call_args.args[0]
+        message = BytesParser(policy=policy.default).parsebytes(sent.as_bytes())
+        self.assertEqual(message.get_content_type(), 'multipart/alternative')
+        plain = message.get_body(preferencelist=('plain',)).get_content()
+        html = message.get_body(preferencelist=('html',)).get_content()
+        self.assertIn('\n\n012345\n\n', plain)
+        self.assertIn('>012345</strong>', html)
+        self.assertIn('font-size:40px', html)
+        self.assertIn('OXFORD STOLEN CROWN', html)
+        self.assertIn('https://oscrown.fr/cgu/', html)
+        self.assertIn('https://oscrown.fr/cgv/', html)
+        self.assertNotIn('<script', html)
+        self.assertIn('src="cid:osc-white-logo"', html)
+        images = [part for part in message.walk() if part.get_content_type() == 'image/png']
+        self.assertEqual(len(images), 1)
+        self.assertEqual(images[0]['Content-ID'], '<osc-white-logo>')
+        self.assertTrue(images[0].get_payload(decode=True).startswith(b'\x89PNG'))
+        self.assertIn('5 minutes', html)
+
     def test_smtp_requires_tls_and_redacts_failure(self):
         self.setup_owner()
         (self.identity.config_root / 'smtp.json').write_text(json.dumps({
@@ -127,7 +157,7 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(error.exception.status, 503)
         self.assertNotIn('fake-sensitive-password', str(error.exception))
 
-    def test_absolute_session_expiration_and_ua_binding(self):
+    def test_absolute_session_expiration_and_ua_change(self):
         result = self.setup_owner()
         for i in range(1, 25):
             self.time.return_value = 1800000000 + i * 1700
@@ -136,7 +166,14 @@ class IdentityTests(unittest.TestCase):
         self.assertIsNone(self.identity.session(result['token'], ua='browser'))
         challenge = self.challenge()
         result = self.identity.verify(challenge, self.deliveries[-1][1], ip='1', ua='browser')
-        self.assertIsNone(self.identity.session(result['token'], ua='other browser'))
+        token = result['token']
+        self.assertEqual(self.identity.session(token, ua='other browser')['id'], self.uid)
+        self.assertIsNone(self.identity.session('', ua='other browser'))
+        self.assertIsNone(self.identity.session('invalid', ua='browser'))
+        restarted = Identity(self.identity.data_root, self.identity.config_root, self.mailer)
+        self.assertEqual(restarted.session(token, ua='browser')['id'], self.uid)
+        restarted.logout(token)
+        self.assertIsNone(restarted.session(token, ua='other browser'))
 
     def test_provision_accounts_rename_revocation_and_idempotence(self):
         previous = self.setup_owner()
@@ -202,6 +239,22 @@ class IdentityTests(unittest.TestCase):
                              'owner@example.org')
             self.assertEqual(db.execute('SELECT count(*) FROM provisioning').fetchone()[0], 0)
         self.assertTrue(self.identity.login('owner@example.org', 'bootstrap-password-123')['setup_required'])
+
+    def test_remembered_session_survives_idle_but_expires_at_24h(self):
+        self.setup_owner()
+        challenge = self.challenge()
+        result = self.identity.verify(challenge, self.deliveries[-1][1], ip='1', ua='browser', remember=True)
+        self.assertEqual(result['session_max_age'], 86400)
+        self.time.return_value += 7200
+        self.assertIsNotNone(self.identity.session(result['token'], ua='browser'))
+        again = self.identity.login('owner@example.org', 'my-distinct-password-123', '2', 'browser', result['browser_token'])
+        self.assertEqual(again['session_max_age'], 79200)
+        self.identity.logout(result['token'])
+        self.assertIsNone(self.identity.session(result['token'], ua='browser'))
+        self.time.return_value += 79199
+        self.assertIsNotNone(self.identity.session(again['token'], ua='browser'))
+        self.time.return_value += 1
+        self.assertIsNone(self.identity.session(again['token'], ua='browser'))
 
     def test_browser_opt_in_expiry_binding_and_password_required(self):
         self.setup_owner()

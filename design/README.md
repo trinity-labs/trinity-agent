@@ -1,6 +1,6 @@
 # OSC Design — atelier privé
 
-Atelier : https://design.oscrown.fr
+Atelier : https://family.oscrown.fr
 
 Connexion OSC : https://accounts.oscrown.fr
 
@@ -10,10 +10,22 @@ terminal, outil système, accès SSH ou outil de publication n’est exposé au 
 
 ## État de livraison et crédit
 
-Le relais texte gratuit utilise exclusivement `openrouter/free`, avec un prix
-maximum fournisseur de zéro pour entrée et sortie. Aucun basculement vers un
-modèle payant ni achat de crédit n’est implémenté. Les quotas gratuits restent
-ceux du fournisseur : en cas de refus, l’atelier affiche l’erreur.
+Le serveur privilégie Groq puis OpenRouter Free pour les échanges courants
+sans recherche ni pièce jointe. Il évalue localement la demande et les tours
+précédents pour les relances courtes. Le sélecteur de détail ne participe pas
+à ce choix. Les analyses complexes et les recherches gardent la priorité OpenAI.
+
+Quand les relais gratuits refusent une demande courante pour quota (402 ou 429),
+OpenAI prend le relais une seule fois si son crédit vérifié le permet. Le plafond
+local reste obligatoire. Une erreur réseau incertaine ne déclenche pas ce basculement.
+
+Au plafond local ou après un refus OpenAI 402 ou 429, les requêtes texte passent
+sur les trois modèles Groq de TRINITY Chat puis sur OpenRouter Free avec un prix
+maximum nul. Une limite temporaire 429 libère la réservation et conserve le crédit actif.
+Le fichier /run/groq/GROQ_API_KEY du volume externe osc-design-groq (lecture seule) est réservé au compte du
+service et doit être renouvelé avec celui de TRINITY Chat. Le quota et la tarification
+Groq dépendent du compte partagé. Les entrées avec image passent directement
+sur OpenRouter en secours. La génération d’images reste réservée à OpenAI.
 
 Les images utilisent `gpt-image-2.5-flare-2026-09-08` et le texte OpenAI
 `gpt-4.1-mini`. La clé a été vérifiée par une lecture du catalogue, sans génération.
@@ -45,7 +57,7 @@ Un changement de facturation de l’organisation impose de reverrouiller OpenAI.
   la connexion. `Studio.policy/status/reserve` contrôle le crédit et réserve le
   budget. `Studio.chat` prépare le contexte, puis choisit OpenAI autorisé ou le
   relais gratuit. `Studio.openai` appelle uniquement l’API officielle OpenAI.
-  `Studio.free_chat` fixe le routeur gratuit et le prix maximum zéro.
+  `Studio.free_chat` choisit Groq puis OpenRouter Free.
 - `trinity_agent/osc_identity.py` gère les comptes OSC distincts de TRINITY.
   `seed_owner` crée uniquement le premier compte, sans remplacer un compte existant.
   `login` vérifie l’adresse e-mail et le mot de passe, puis émet une autorisation
@@ -134,7 +146,7 @@ l’atelier, en gardant son stockage. Le tag identifie cette livraison.
 
 ```sh
 docker inspect --format '{{.State.Health.Status}}' osc-design
-curl --fail https://design.oscrown.fr/healthz
+curl --fail https://family.oscrown.fr/healthz
 ```
 
 Le contrôle Docker prouve que le processus répond localement. Le contrôle HTTPS
@@ -189,8 +201,11 @@ Le nouveau mot de passe doit être distinct et comporter au moins 14 caractères
 Un navigateur inconnu exige un code e-mail. Après un code valide, la case
 « Se souvenir de ce navigateur » crée un cookie sécurisé réservé à Accounts
 pour 24 heures fixes. Le mot de passe reste requis. La durée ne se renouvelle
-pas lors des connexions et le changement de mot de passe invalide ce souvenir. Une session déjà
-ouverte reste valable selon ses limites de 30 minutes d’inactivité et 12 heures.
+pas lors des connexions et le changement de mot de passe invalide ce souvenir. Une session ouverte
+reste valide lorsque le navigateur change de mode d’affichage et conserve son
+cookie. Sans ce cookie, une connexion est nécessaire. La session mémorisée
+expire à la fin des 24 heures. Les limites de 30 minutes d’inactivité et de
+12 heures s’appliquent aux sessions ordinaires.
 
 La méthode administrative `Identity.provision_accounts` réalise le changement
 d’adresse, la création des comptes, la pose du mot de passe provisoire et la
